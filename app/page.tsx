@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   analyzeContent,
@@ -191,6 +191,8 @@ export default function Home() {
   const [result, setResult] = useState<AnalyzerResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState<CopyKey | null>(null);
+  const [manualCopy, setManualCopy] = useState<string | null>(null);
+  const manualCopyField = useRef<HTMLTextAreaElement>(null);
   const [history, setHistory] = useState<string[]>([]);
 
   useEffect(() => {
@@ -202,6 +204,12 @@ export default function Home() {
     }
   }, []);
 
+  useEffect(() => {
+    if (manualCopy === null) return;
+    manualCopyField.current?.focus();
+    manualCopyField.current?.select();
+  }, [manualCopy]);
+
   const formReady = useMemo(() => {
     return input.idea.trim().length > 8 && input.script.trim().length > 24 && input.target.trim().length > 3;
   }, [input]);
@@ -212,6 +220,7 @@ export default function Home() {
 
   function runAnalysis(nextInput = input) {
     if (!formReady && nextInput === input) return;
+    setManualCopy(null);
     setLoading(true);
     window.setTimeout(() => {
       const analysis = analyzeContent(nextInput, history);
@@ -234,18 +243,19 @@ export default function Home() {
   }
 
   async function copyText(key: CopyKey, value: string) {
-    if (navigator.clipboard) {
+    setCopied(null);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        setManualCopy(value);
+        return;
+      }
       await navigator.clipboard.writeText(value);
-    } else {
-      const textarea = document.createElement("textarea");
-      textarea.value = value;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
+    } catch {
+      setManualCopy(value);
+      return;
     }
+
+    setManualCopy(null);
     setCopied(key);
     window.setTimeout(() => setCopied(null), 1500);
   }
@@ -253,6 +263,7 @@ export default function Home() {
   function loadSample(index: number) {
     const sample = sampleInputs[index];
     setInput(sample);
+    setManualCopy(null);
     setLoading(true);
     window.setTimeout(() => {
       const analysis = analyzeContent(sample, history);
@@ -468,6 +479,26 @@ export default function Home() {
 
             {!loading && result && (
               <div className="grid gap-5 animate-rise">
+                {manualCopy !== null && (
+                  <div className="rounded-lg border border-white/10 bg-white/[0.06] p-4">
+                    <label htmlFor="manual-copy" className="block text-sm font-semibold text-slate-100">
+                      Testo da copiare
+                    </label>
+                    <p id="manual-copy-note" role="status" className="my-2 text-sm text-slate-300">
+                      La copia automatica non è disponibile. Usa il comando Copia del dispositivo.
+                    </p>
+                    <textarea
+                      id="manual-copy"
+                      ref={manualCopyField}
+                      aria-describedby="manual-copy-note"
+                      readOnly
+                      rows={4}
+                      value={manualCopy}
+                      className="w-full rounded-md border border-white/10 bg-slate-950 p-3 text-sm text-slate-100"
+                    />
+                  </div>
+                )}
+
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                   <GaugeCard label="Viral score" score={result.scores.viral} icon="flame" />
                   <GaugeCard label="Hook" score={result.scores.hook} icon="zap" />
