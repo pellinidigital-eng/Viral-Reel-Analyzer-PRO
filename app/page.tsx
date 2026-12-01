@@ -87,9 +87,10 @@ function riskStyle(risk: AnalyzerResult["risk"]) {
 
 function serializeResult(result: AnalyzerResult) {
   return [
-    `Viral score: ${result.scores.viral}/100`,
+    `Punteggio editoriale: ${result.scores.viral}/100`,
     `Hook: ${result.scores.hook}/100 | Retention: ${result.scores.retention}/100 | CTA: ${result.scores.cta}/100`,
-    `Rischio flop: ${result.risk}`,
+    `Rischio editoriale: ${result.risk}`,
+    "Indicatori basati sul testo inserito. La tenuta effettiva si misura dopo la pubblicazione.",
     "",
     "Diagnosi:",
     result.diagnosis,
@@ -299,7 +300,7 @@ export default function Home() {
               </h1>
               <p className="mt-4 max-w-2xl text-base leading-7 text-slate-300">
                 Analizza reel, TikTok, script UGC, caption e Meta Ads video con un sistema di scoring realistico su hook,
-                retention, CTA, specificità e rischio flop.
+                retention, CTA, specificità e rischi editoriali.
               </p>
             </div>
           </div>
@@ -499,8 +500,10 @@ export default function Home() {
                   </div>
                 )}
 
+                <p className="text-sm text-slate-400">Indicatori basati sul testo inserito. La tenuta effettiva si misura dopo la pubblicazione.</p>
+
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <GaugeCard label="Viral score" score={result.scores.viral} icon="flame" />
+                  <GaugeCard label="Punteggio editoriale" score={result.scores.viral} icon="flame" />
                   <GaugeCard label="Hook" score={result.scores.hook} icon="zap" />
                   <GaugeCard label="Retention" score={result.scores.retention} icon="chart" />
                   <GaugeCard label="CTA" score={result.scores.cta} icon="arrow" />
@@ -511,7 +514,7 @@ export default function Home() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase ${riskStyle(result.risk)}`}>
-                          Rischio flop {result.risk}
+                          Rischio editoriale {result.risk}
                         </span>
                         {result.signals.map((signal) => (
                           <span key={signal} className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs text-slate-300">
