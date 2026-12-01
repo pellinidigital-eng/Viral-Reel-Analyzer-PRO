@@ -23,6 +23,7 @@ type TokenPayload = {
 };
 
 type SessionPayload = {
+  grant?: unknown;
   sub?: unknown;
   tool_id?: unknown;
   iat?: unknown;
@@ -223,10 +224,39 @@ export async function verifyWordPressAccessToken(token: string): Promise<AccessC
   };
 }
 
-export async function createSessionCookieValue(access: VerifiedAccessToken) {
+const commerceGrantPattern = /^[a-f0-9]{64}$/;
+
+async function requestCommerceGrant(payload: Record<string, string | number>) {
+  try {
+    const origin = new URL(process.env.PELLINIDIGITAL_COMMERCE_ORIGIN || "https://www.pellinidigital.it");
+    const localHttp = origin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(origin.hostname);
+    if ((origin.protocol !== "https:" && !localHttp) || origin.username || origin.password) return null;
+    const endpoint = new URL("/wp-json/pellinidigital/v1/tool-grant", origin);
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(3000)
+    });
+    if (!response.ok) return null;
+    return await response.json() as { grant?: unknown; valid?: unknown };
+  } catch {
+    return null;
+  }
+}
+
+export async function createSessionCookieValue(access: VerifiedAccessToken, token: string) {
   const config = getAccessConfig();
 
   if (!config || access.toolId !== config.toolId) {
+    return "";
+  }
+
+  const exchange = await requestCommerceGrant({ action: "redeem", token, expiresAt: access.expiresAt, tool: access.toolId });
+  const grant = exchange?.grant;
+  if (typeof grant !== "string" || !commerceGrantPattern.test(grant)) {
     return "";
   }
 
@@ -237,6 +267,7 @@ export async function createSessionCookieValue(access: VerifiedAccessToken) {
     kid: config.keyId
   };
   const payload = {
+    grant,
     sub: access.sub,
     tool_id: config.toolId,
     iat: now,
@@ -275,6 +306,7 @@ export async function verifySessionCookie(cookieValue: string): Promise<AccessCh
 
   if (
     !payload ||
+    typeof payload.grant !== "string" || !commerceGrantPattern.test(payload.grant) ||
     payload.tool_id !== config.toolId ||
     typeof payload.sub !== "string" ||
     payload.sub.length === 0 ||
@@ -286,6 +318,11 @@ export async function verifySessionCookie(cookieValue: string): Promise<AccessCh
 
   if (payload.exp <= now || payload.iat > now + CLOCK_SKEW_SECONDS || payload.exp <= payload.iat) {
     return { ok: false, reason: "expired_or_implausible" };
+  }
+
+  const currentGrant = await requestCommerceGrant({ action: "check", grant: payload.grant, tool: config.toolId });
+  if (currentGrant?.valid !== true) {
+    return { ok: false, reason: "grant_unavailable_or_revoked" };
   }
 
   return {

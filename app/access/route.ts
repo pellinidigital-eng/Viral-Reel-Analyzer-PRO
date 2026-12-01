@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     return noStoreRedirect("/access-denied");
   }
 
-  const cookieValue = await createSessionCookieValue(verified.value);
+  const cookieValue = await createSessionCookieValue(verified.value, token);
 
   if (!cookieValue) {
     return noStoreRedirect("/access-denied");
