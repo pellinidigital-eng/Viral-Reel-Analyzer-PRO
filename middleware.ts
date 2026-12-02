@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ACCESS_COOKIE_NAME, verifySessionCookie } from "@/lib/protected-access";
+import { ACCESS_COOKIE_NAME, commerceEntryUrl, toolAccessUnavailable, verifySessionCookie } from "@/lib/protected-access";
 
 const PUBLIC_PATHS = new Set(["/access", "/access-denied", "/demo"]);
 
@@ -19,6 +19,11 @@ export async function middleware(request: NextRequest) {
   const verified = await verifySessionCookie(cookie);
 
   if (!verified.ok) {
+    if (verified.reason === "grant_unavailable") return toolAccessUnavailable();
+    if (verified.reason === "legacy_session" && request.method === "GET" && pathname === "/") {
+      const entry = commerceEntryUrl();
+      if (entry) return NextResponse.redirect(entry, { status: 303, headers: { "Cache-Control": "no-store" } });
+    }
     return redirectToAccessDenied(request);
   }
 

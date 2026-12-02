@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ACCESS_COOKIE_NAME, createSessionCookieValue, SESSION_TTL_SECONDS, verifyWordPressAccessToken } from "@/lib/protected-access";
+import { ACCESS_COOKIE_NAME, createSessionCookieValue, SESSION_TTL_SECONDS, toolAccessUnavailable, verifyWordPressAccessToken } from "@/lib/protected-access";
 
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token");
@@ -14,16 +14,14 @@ export async function GET(request: NextRequest) {
     return noStoreRedirect("/access-denied");
   }
 
-  const cookieValue = await createSessionCookieValue(verified.value, token);
-
-  if (!cookieValue) {
-    return noStoreRedirect("/access-denied");
-  }
+  const session = await createSessionCookieValue(verified.value, token);
+  if (session.state === "unavailable") return toolAccessUnavailable();
+  if (session.state === "denied") return noStoreRedirect("/access-denied");
 
   const response = noStoreRedirect("/");
   response.cookies.set({
     name: ACCESS_COOKIE_NAME,
-    value: cookieValue,
+    value: session.value,
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
