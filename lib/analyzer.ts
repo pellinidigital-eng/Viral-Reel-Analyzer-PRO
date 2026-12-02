@@ -93,8 +93,10 @@ const ctaTerms = [
   "acquista",
   "prenota",
   "manda",
-  "dm",
-  "link",
+  "mandami",
+  "invia",
+  "usa",
+  "vai",
   "segui",
   "iscriviti",
   "rispondi"
@@ -269,6 +271,13 @@ function countMatches(text: string, terms: string[]) {
   return terms.reduce((total, term) => total + (normalized.includes(term) ? 1 : 0), 0);
 }
 
+function hasCtaTerms(text: string) {
+  return text.toLowerCase().split(/[.!?;:,\n]+/).some((clause) => {
+    const firstWord = clause.match(/\p{L}+/u)?.[0];
+    return firstWord !== undefined && ctaTerms.includes(firstWord);
+  });
+}
+
 function clamp(value: number, min = 0, max = 100) {
   return Math.max(min, Math.min(max, Math.round(value)));
 }
@@ -319,7 +328,8 @@ function scoreSignals(input: AnalyzerInput) {
   const opening = `${input.idea} ${firstSentence(input.script)}`;
   const scriptWords = wordCount(input.script);
   const duration = estimateDurationSeconds(input);
-  const hasCta = countMatches(merged, ctaTerms) > 0;
+  const captionHasCta = hasCtaTerms(input.caption);
+  const hasCta = hasCtaTerms(input.script) || captionHasCta;
   const hasHook = countMatches(opening, hookTerms) > 0;
   const hasBenefit = countMatches(merged, benefitTerms) > 0;
   const hasStory = countMatches(input.script, storyTerms) > 0 || input.contentType === "Storytelling";
@@ -338,12 +348,12 @@ function scoreSignals(input: AnalyzerInput) {
   const signals: Signal[] = [
     { name: "Hook forte nei primi secondi", impact: 15, found: hasHook && !hookSlow },
     { name: "Beneficio chiaro", impact: 15, found: hasBenefit },
-    { name: "CTA forte", impact: 10, found: hasCta },
+    { name: "Indicazione CTA nel testo", impact: 10, found: hasCta },
     { name: "Storytelling o prova contestuale", impact: 10, found: hasStory },
     { name: "Specificità e numeri concreti", impact: 10, found: hasSpecificity },
     { name: "Curiosità attiva", impact: 8, found: hasCuriosity },
     { name: "Emozione o tensione", impact: 8, found: hasEmotion },
-    { name: "Coerenza caption/script", impact: 6, found: captionOverlap >= 3 || input.caption.length < 10 },
+    { name: "Coerenza caption/script", impact: 6, found: captionOverlap >= 3 },
     { name: "Assenza CTA", impact: -15, found: !hasCta },
     { name: "Hook lento", impact: -12, found: hookSlow },
     { name: "Script troppo lungo", impact: -10, found: tooLong },
@@ -351,7 +361,7 @@ function scoreSignals(input: AnalyzerInput) {
   ];
 
   const hook = clamp(46 + (hasHook ? 27 : -12) + (hasCuriosity ? 13 : 0) + (hasNumber(opening) ? 9 : 0) - (hookSlow ? 18 : 0));
-  const cta = clamp(42 + (hasCta ? 32 : -20) + (countMatches(input.caption, ctaTerms) ? 12 : 0) + (input.goal ? 8 : 0));
+  const cta = clamp(42 + (hasCta ? 32 : -20) + (captionHasCta ? 12 : 0) + (input.goal ? 8 : 0));
   const clarity = clamp(48 + (hasBenefit ? 20 : -8) + (input.target ? 10 : 0) + (input.niche ? 8 : 0) - vagueCount * 3);
   const specificity = clamp(42 + (hasSpecificity ? 24 : -10) + (hasNumber(merged) ? 14 : 0) + (input.target.length > 8 ? 8 : 0));
   const emotion = clamp(40 + (hasEmotion ? 24 : -6) + (hasStory ? 12 : 0) + (countMatches(merged, ["perdi", "eviti", "paura"]) ? 8 : 0));
@@ -394,11 +404,11 @@ function hookTemplates(input: AnalyzerInput, seed: number, avoid: string[]) {
   const goal = input.goal || "ottenere più richieste";
   const templates = [
     `Se pubblichi su ${niche} e non stai ${goal}, probabilmente il problema è nei primi 3 secondi.`,
-    `Il 90% dei contenuti per ${target} perde attenzione qui: la promessa arriva troppo tardi.`,
+    `Per ${target}, apri con il risultato che mostrerai e lascia la spiegazione dopo la prima prova.`,
     `Smetti di iniziare i reel così se vuoi ${goal} senza sembrare generico.`,
     `Prima di girare un altro video su ${niche}, controlla questo dettaglio nel tuo hook.`,
     `La differenza tra un reel ignorato e uno salvato spesso è questa frase iniziale.`,
-    `Se ${target} scrolla prima della CTA, non è colpa dell'algoritmo: guarda l'apertura.`,
+    `Per ${target}, prova a spostare l'esempio più concreto nella frase di apertura.`,
     `Questo errore rende debole anche un buon contenuto ${input.contentType.toLowerCase()}.`,
     `Vuoi ${goal}? Allora non aprire il video con una spiegazione, aprilo con una tensione.`
   ];
@@ -439,10 +449,10 @@ export function analyzeContent(input: AnalyzerInput, previousOutputs: string[] =
   const diagnosis = seededPick(diagnosisPool, seed + scored.scores.viral, 1, previousOutputs)[0];
   const retentionWindow =
     scored.scores.retention >= 78
-      ? "Alta: probabile tenuta fino al 70-85% se il montaggio resta denso."
+      ? "Buoni segnali nel testo. Mostra la prova vicino alla promessa e controlla la tenuta nei dati dopo la pubblicazione."
       : scored.scores.retention >= 58
-        ? "Media: buona apertura, ma rischio drop tra secondo 5 e 12."
-        : "Critica: lo scroll può avvenire prima che il beneficio sia chiaro.";
+        ? "Segnali intermedi nel testo. Verifica che il passaggio dall’apertura al primo esempio sia breve."
+        : "Segnali deboli nel testo. Anticipa il beneficio e mostra come si applica.";
   const engagementAdvice = seededPick(
     [
       "Chiudi con una domanda binaria: fa aumentare commenti perché riduce lo sforzo di risposta.",

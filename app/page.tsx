@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   analyzeContent,
@@ -87,9 +87,10 @@ function riskStyle(risk: AnalyzerResult["risk"]) {
 
 function serializeResult(result: AnalyzerResult) {
   return [
-    `Viral score: ${result.scores.viral}/100`,
+    `Punteggio editoriale: ${result.scores.viral}/100`,
     `Hook: ${result.scores.hook}/100 | Retention: ${result.scores.retention}/100 | CTA: ${result.scores.cta}/100`,
-    `Rischio flop: ${result.risk}`,
+    `Rischio editoriale: ${result.risk}`,
+    "Indicatori basati sul testo inserito. La tenuta effettiva si misura dopo la pubblicazione.",
     "",
     "Diagnosi:",
     result.diagnosis,
@@ -191,6 +192,8 @@ export default function Home() {
   const [result, setResult] = useState<AnalyzerResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState<CopyKey | null>(null);
+  const [manualCopy, setManualCopy] = useState<string | null>(null);
+  const manualCopyField = useRef<HTMLTextAreaElement>(null);
   const [history, setHistory] = useState<string[]>([]);
 
   useEffect(() => {
@@ -202,6 +205,12 @@ export default function Home() {
     }
   }, []);
 
+  useEffect(() => {
+    if (manualCopy === null) return;
+    manualCopyField.current?.focus();
+    manualCopyField.current?.select();
+  }, [manualCopy]);
+
   const formReady = useMemo(() => {
     return input.idea.trim().length > 8 && input.script.trim().length > 24 && input.target.trim().length > 3;
   }, [input]);
@@ -212,6 +221,7 @@ export default function Home() {
 
   function runAnalysis(nextInput = input) {
     if (!formReady && nextInput === input) return;
+    setManualCopy(null);
     setLoading(true);
     window.setTimeout(() => {
       const analysis = analyzeContent(nextInput, history);
@@ -234,18 +244,19 @@ export default function Home() {
   }
 
   async function copyText(key: CopyKey, value: string) {
-    if (navigator.clipboard) {
+    setCopied(null);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        setManualCopy(value);
+        return;
+      }
       await navigator.clipboard.writeText(value);
-    } else {
-      const textarea = document.createElement("textarea");
-      textarea.value = value;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
+    } catch {
+      setManualCopy(value);
+      return;
     }
+
+    setManualCopy(null);
     setCopied(key);
     window.setTimeout(() => setCopied(null), 1500);
   }
@@ -253,6 +264,7 @@ export default function Home() {
   function loadSample(index: number) {
     const sample = sampleInputs[index];
     setInput(sample);
+    setManualCopy(null);
     setLoading(true);
     window.setTimeout(() => {
       const analysis = analyzeContent(sample, history);
@@ -288,7 +300,7 @@ export default function Home() {
               </h1>
               <p className="mt-4 max-w-2xl text-base leading-7 text-slate-300">
                 Analizza reel, TikTok, script UGC, caption e Meta Ads video con un sistema di scoring realistico su hook,
-                retention, CTA, specificità e rischio flop.
+                retention, CTA, specificità e rischi editoriali.
               </p>
             </div>
           </div>
@@ -468,8 +480,30 @@ export default function Home() {
 
             {!loading && result && (
               <div className="grid gap-5 animate-rise">
+                {manualCopy !== null && (
+                  <div className="rounded-lg border border-white/10 bg-white/[0.06] p-4">
+                    <label htmlFor="manual-copy" className="block text-sm font-semibold text-slate-100">
+                      Testo da copiare
+                    </label>
+                    <p id="manual-copy-note" role="status" className="my-2 text-sm text-slate-300">
+                      La copia automatica non è disponibile. Usa il comando Copia del dispositivo.
+                    </p>
+                    <textarea
+                      id="manual-copy"
+                      ref={manualCopyField}
+                      aria-describedby="manual-copy-note"
+                      readOnly
+                      rows={4}
+                      value={manualCopy}
+                      className="w-full rounded-md border border-white/10 bg-slate-950 p-3 text-sm text-slate-100"
+                    />
+                  </div>
+                )}
+
+                <p className="text-sm text-slate-400">Indicatori basati sul testo inserito. La tenuta effettiva si misura dopo la pubblicazione.</p>
+
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <GaugeCard label="Viral score" score={result.scores.viral} icon="flame" />
+                  <GaugeCard label="Punteggio editoriale" score={result.scores.viral} icon="flame" />
                   <GaugeCard label="Hook" score={result.scores.hook} icon="zap" />
                   <GaugeCard label="Retention" score={result.scores.retention} icon="chart" />
                   <GaugeCard label="CTA" score={result.scores.cta} icon="arrow" />
@@ -480,7 +514,7 @@ export default function Home() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase ${riskStyle(result.risk)}`}>
-                          Rischio flop {result.risk}
+                          Rischio editoriale {result.risk}
                         </span>
                         {result.signals.map((signal) => (
                           <span key={signal} className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs text-slate-300">
