@@ -370,3 +370,85 @@ export async function verifySessionCookie(cookieValue: string): Promise<AccessCh
     }
   };
 }
+
+// ---- Kit AI ibrido: sessione e budget (lato server) ----
+
+export type AllowanceResult =
+  | { state: "ok" }
+  | { state: "limited"; retryAfter: number }
+  | { state: "denied" }
+  | { state: "unavailable" };
+
+async function grantFromCookie(cookieValue: string) {
+  const config = getAccessConfig();
+  if (!config) return { state: "unavailable" } as const;
+
+  const parts = readJwtParts(cookieValue);
+  if (!parts || !validateHeader(parts.header, config.keyId)) return { state: "denied" } as const;
+  if (!(await verifySignature(parts.signingInput, parts.signature, config.secret))) return { state: "denied" } as const;
+
+  const payload = decodeJsonPart<SessionPayload>(parts.encodedPayload);
+  const now = Math.floor(Date.now() / 1000);
+  if (!payload || payload.tool_id !== config.toolId || typeof payload.exp !== "number" || payload.exp <= now) return { state: "denied" } as const;
+  if (typeof payload.grant !== "string" || !commerceGrantPattern.test(payload.grant)) return { state: "denied" } as const;
+  return { state: "ok", grant: payload.grant, toolId: config.toolId } as const;
+}
+
+async function requestWordPressGrant(payload: Record<string, string | number | boolean>) {
+  try {
+    const origin = commerceOrigin();
+    if (!origin) return { state: "unavailable" } as const;
+    const response = await fetch(new URL("/wp-json/pellinidigital/v1/tool-grant", origin), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(3000)
+    });
+    if (response.status === 403) return { state: "denied" } as const;
+    if (response.status === 429) {
+      const body = (await response.json().catch(() => ({}))) as { reason?: unknown };
+      const reason = typeof body.reason === "string" && /^[a-z_]{1,32}$/u.test(body.reason) ? body.reason : "limited";
+      const retryAfter = Number(response.headers.get("retry-after"));
+      return { state: "rejected", reason, retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(Math.floor(retryAfter), 3600) : 60 } as const;
+    }
+    if (!response.ok) return { state: "unavailable" } as const;
+    return { state: "ok" } as const;
+  } catch {
+    return { state: "unavailable" } as const;
+  }
+}
+
+/** Limite persistente per cliente, tenuto da WordPress (nessun servizio a pagamento). Fail-closed. */
+export async function consumeAllowance(cookieValue: string, bucket: string, limit: number, windowSeconds: number): Promise<AllowanceResult> {
+  const session = await grantFromCookie(cookieValue);
+  if (session.state !== "ok") return session;
+  const result = await requestWordPressGrant({ action: "limit", grant: session.grant, tool: session.toolId, bucket, limit, windowSeconds });
+  if (result.state === "ok") return { state: "ok" };
+  if (result.state === "rejected") return { state: "limited", retryAfter: result.retryAfter };
+  return result;
+}
+
+/**
+ * Budget AI persistente per cliente e per il sito, tenuto da WordPress.
+ * Fail-closed: se WordPress non risponde la chiamata a pagamento non parte (il motore locale resta disponibile).
+ */
+export async function aiBudgetForCookie(cookieValue: string) {
+  const session = await grantFromCookie(cookieValue);
+  if (session.state !== "ok") return session;
+  const base = { grant: session.grant, tool: session.toolId };
+  return {
+    state: "ok",
+    budget: {
+      async reserve(estMicro: number) {
+        const r = await requestWordPressGrant({ action: "ai_reserve", ...base, estMicro });
+        if (r.state === "ok") return { ok: true } as const;
+        return { ok: false, reason: r.state === "rejected" ? r.reason : r.state === "denied" ? "denied" : "wordpress_unavailable" } as const;
+      },
+      async settle(estMicro: number, actualMicro: number, ok: boolean) {
+        await requestWordPressGrant({ action: "ai_settle", ...base, estMicro, actualMicro, ok });
+      }
+    }
+  } as const;
+}

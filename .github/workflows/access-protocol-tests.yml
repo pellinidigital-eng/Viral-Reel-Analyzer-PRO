@@ -19,3 +19,7 @@ jobs:
         run: node --experimental-strip-types --test tests/protected-access.test.mjs
       - name: Qualità dei risultati
         run: node --experimental-strip-types --test tests/analyzer.test.mjs tests/viral-quality.test.mjs
+      - name: Architettura ibrida AI (provider simulato, nessuna chiamata a pagamento)
+        run: |
+          npm install --no-audit --no-fund --no-package-lock
+          node --test tests/ai-hybrid.test.cjs
