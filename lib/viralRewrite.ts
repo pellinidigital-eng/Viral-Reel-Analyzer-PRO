@@ -81,8 +81,8 @@ export function buildImprovedScript(i: RewriteInput, hooks: string[], ctas: stri
   const seconds = Number(i.duration.match(/\d+/)?.[0] ?? 30);
   const budget = Math.max(2, Math.min(6, Math.round(seconds / 8)));
   const hook = hooks[0];
-  const userCta = all.find((s) => ctaStart.test(s));
-  const cta = hasCta && userCta ? userCta : ctas[0];
+  const userCta = all.find((s) => ctaStart.test(s) || /link in bio|nel link|link nei commenti/i.test(s));
+  const cta = userCta ?? ctas[0];
   const middle = (body.length ? body : kept).filter((s) => strip(s).toLowerCase() !== strip(hook).toLowerCase() && s !== userCta).slice(0, budget);
   const lines = [hook, ...middle.map((s) => (/[.!?]$/.test(s) ? s : `${s}.`))];
   if (middle.length) lines.push("[Mostra qui la prova: un esempio reale, un dettaglio o un prima/dopo dell'attività — non una spiegazione a voce.]");

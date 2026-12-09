@@ -273,6 +273,7 @@ function countMatches(text: string, terms: string[]) {
 }
 
 function hasCtaTerms(text: string) {
+  if (/link in bio|nel link|link nei commenti/i.test(text)) return true;
   return text.toLowerCase().split(/[.!?;:,\n]+/).some((clause) => {
     const firstWord = clause.match(/\p{L}+/u)?.[0];
     return firstWord !== undefined && ctaTerms.includes(firstWord);
