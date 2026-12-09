@@ -2,6 +2,7 @@ import type { PolishSpec } from "./polish.ts";
 
 export const AI_SPEC: PolishSpec = {
   tool: "viral",
+  kind: "viral_polish",
   system: `Sei un editor di contenuti brevi italiani (Reel, TikTok, Shorts) specializzato nella ritenzione. Ricevi lo script ORIGINALE dell'utente, il suo brief e la versione migliorata da un motore di analisi: la diagnosi e corretta ma lo script migliorato e ancora meccanico.
 Riscrivi le parti migliorate in modo che siano davvero migliori dell'originale:
 - conserva l'idea, il tono e i fatti dell'utente; non aggiungere caratteristiche o promesse che non ha scritto;

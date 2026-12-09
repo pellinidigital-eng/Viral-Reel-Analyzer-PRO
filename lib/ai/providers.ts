@@ -16,8 +16,8 @@ export function createOpenAiProvider(apiKey: string, fetchImpl: typeof fetch = f
           ],
           response_format: { type: "json_object" },
           max_completion_tokens: request.maxOutputTokens,
-          // I modelli di ragionamento fatturano i token di ragionamento come output: per riscrivere testi basta il minimo.
-          ...(/^gpt-5/u.test(request.model) ? { reasoning_effort: "minimal" } : {})
+          // I modelli di ragionamento fatturano i token di ragionamento come output: si invia solo se configurato (PD_AI_REASONING_EFFORT).
+          ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {})
         }),
         cache: "no-store",
         redirect: "error",

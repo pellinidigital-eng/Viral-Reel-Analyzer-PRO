@@ -430,24 +430,55 @@ export async function consumeAllowance(cookieValue: string, bucket: string, limi
   return result;
 }
 
+async function wordPressJson(payload: Record<string, string | number | boolean>) {
+  try {
+    const origin = commerceOrigin();
+    if (!origin) return null;
+    const response = await fetch(new URL("/wp-json/pellinidigital/v1/tool-grant", origin), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(3000)
+    });
+    return response.ok ? ((await response.json()) as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saldo crediti del cliente e costo di una generazione (tenuti da WordPress). null = non disponibile. */
+export async function aiWalletForCookie(cookieValue: string, kind: string) {
+  const session = await grantFromCookie(cookieValue);
+  if (session.state !== "ok") return null;
+  const data = await wordPressJson({ action: "ai_wallet", grant: session.grant, tool: session.toolId, kind });
+  if (!data || !Number.isInteger(data.balance) || !Number.isInteger(data.cost)) return null;
+  return { balance: Number(data.balance), cost: Number(data.cost), buyUrl: typeof data.buyUrl === "string" ? data.buyUrl : "" };
+}
+
 /**
- * Budget AI persistente per cliente e per il sito, tenuto da WordPress.
- * Fail-closed: se WordPress non risponde la chiamata a pagamento non parte (il motore locale resta disponibile).
+ * Budget AI e crediti, tenuti da WordPress. Ogni generazione ha un identificativo (rid) che rende idempotenti prenotazione e consuntivo:
+ * un nuovo tentativo non addebita due volte. Fail-closed: se WordPress non risponde la chiamata a pagamento non parte (il motore locale resta disponibile).
  */
-export async function aiBudgetForCookie(cookieValue: string) {
+export async function aiBudgetForCookie(cookieValue: string, kind: string) {
   const session = await grantFromCookie(cookieValue);
   if (session.state !== "ok") return session;
   const base = { grant: session.grant, tool: session.toolId };
+  const rid = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
   return {
     state: "ok",
     budget: {
       async reserve(estMicro: number) {
-        const r = await requestWordPressGrant({ action: "ai_reserve", ...base, estMicro });
+        const r = await requestWordPressGrant({ action: "ai_reserve", ...base, kind, rid, estMicro });
         if (r.state === "ok") return { ok: true } as const;
         return { ok: false, reason: r.state === "rejected" ? r.reason : r.state === "denied" ? "denied" : "wordpress_unavailable" } as const;
       },
-      async settle(estMicro: number, actualMicro: number, ok: boolean) {
-        await requestWordPressGrant({ action: "ai_settle", ...base, estMicro, actualMicro, ok });
+      async settle(actualMicro: number, outcome: "ai" | "fallback_charged" | "failed") {
+        // Il consuntivo si riprova una volta: WordPress lo tratta in modo idempotente e, in ogni caso, riconcilia le prenotazioni rimaste aperte.
+        const payload = { action: "ai_settle", ...base, rid, actualMicro, outcome } as const;
+        const first = await requestWordPressGrant(payload);
+        if (first.state === "unavailable") await requestWordPressGrant(payload);
       }
     }
   } as const;

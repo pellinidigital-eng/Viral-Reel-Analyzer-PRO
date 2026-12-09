@@ -4,6 +4,8 @@ import type { AiConfig, AiProvider, Budget, HybridResult } from "./types.ts";
 
 export type PolishSpec = {
   tool: "ads" | "ugc" | "viral" | "calendar";
+  /** Tipo di generazione per il portafoglio crediti di WordPress (costo configurato lato WordPress). */
+  kind: "ads_polish" | "ugc_polish" | "viral_polish" | "calendar_polish";
   /** Ruolo e regole specifiche dello strumento (prompt di sistema, in italiano). */
   system: string;
   /** Etichette dei campi del brief accettati (chiave -> descrizione per il modello). */

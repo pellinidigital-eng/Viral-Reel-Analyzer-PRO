@@ -24,11 +24,11 @@ function buildCase() {
   return { brief: input, local: analyzeContent(input) };
 }
 
-const on = loadAiConfig({ PD_AI_ENABLED: "true", OPENAI_API_KEY: "test" });
+const on = loadAiConfig({ PD_AI_ENABLED: "true", OPENAI_API_KEY: "test", PD_AI_MODEL: "test-model", PD_AI_PRICE_IN_MICRO_PER_MTOK: "250000", PD_AI_PRICE_OUT_MICRO_PER_MTOK: "2000000" });
 const off = loadAiConfig({});
 const budget = (log, reject) => ({
   async reserve(est) { log.push(["reserve", est]); return reject ? { ok: false, reason: reject } : { ok: true }; },
-  async settle(est, actual, ok) { log.push(["settle", est, actual, ok]); }
+  async settle(actual, outcome) { log.push(["settle", actual, outcome]); }
 });
 const LEADS = ["Ecco", "Pensa", "Immagina", "Ti serve", "Guarda", "Succede", "Parti da qui", "Tieni", "Per oggi", "Nota", "Ricorda", "Vai"];
 // Simulazione di una riscrittura: aperture diverse e nome dell'offerta limitato a poche menzioni (come chiede il prompt).
@@ -69,7 +69,7 @@ test("risposta valida: source ai, struttura invariata, budget coerente", async (
   assert.equal(JSON.stringify(Object.keys(merged)), JSON.stringify(Object.keys(local)));
   assert.notEqual(JSON.stringify(merged), JSON.stringify(local));
   assert.deepEqual(log.map((x) => x[0]), ["reserve", "settle"]);
-  assert.ok(log[1][2] <= log[0][1] && log[1][3] === true);
+  assert.ok(log[1][1] <= log[0][1] && log[1][2] === "ai");
   assert.equal(r.costMicro, Math.ceil((3000 * on.priceInMicroPerMTok + 2500 * on.priceOutMicroPerMTok) / 1e6));
 });
 
@@ -90,13 +90,13 @@ test("fallback locale etichettato: errore, JSON non valido, claim inventati, num
     const r = await runPolish({ spec: AI_SPEC, body, config: on, provider: createSimulatedProvider(handler), budget: budget(log) });
     assert.equal(r.source, "local-fallback"); assert.equal(r.reason, reason);
     assert.deepEqual(r.result, fields);
-    if (reason === "provider_error") assert.deepEqual(log[1], ["settle", log[0][1], 0, false]);
+    assert.deepEqual(log[1], ["settle", reason === "provider_error" ? log[0][1] : log[1][1], "fallback_charged"]);
   }
 });
 
 test("limiti persistenti: budget rifiutato senza chiamare il provider", async () => {
   const { body } = setup();
-  for (const reason of ["user_daily_calls", "user_daily_budget", "site_monthly_budget", "wordpress_unavailable"]) {
+  for (const reason of ["user_daily_calls", "user_daily_budget", "site_monthly_budget", "no_credits", "in_progress", "wordpress_unavailable"]) {
     let calls = 0;
     const r = await runPolish({ spec: AI_SPEC, body, config: on, provider: createSimulatedProvider(() => { calls += 1; return "{}"; }), budget: budget([], reject = reason) });
     assert.equal(r.source, "local-fallback"); assert.equal(r.reason, reason); assert.equal(calls, 0);
@@ -124,4 +124,47 @@ test("costi: stima massima sotto il tetto WordPress, costo tipico per generazion
   console.log(`# ${AI_SPEC.tool}: campi=${Object.keys(fields).length}, stima massima=${est} micro-EUR, costo tipico=${typical} micro-EUR`);
   assert.ok(typical < 15000, "costo tipico oltre 1,5 centesimi");
   assert.ok(body);
+});
+
+test("configurazione incompleta: AI spenta senza modello, prezzi o chiave", () => {
+  const full = { PD_AI_ENABLED: "true", OPENAI_API_KEY: "test", PD_AI_MODEL: "test-model", PD_AI_PRICE_IN_MICRO_PER_MTOK: "250000", PD_AI_PRICE_OUT_MICRO_PER_MTOK: "2000000" };
+  assert.equal(loadAiConfig(full).enabled, true);
+  for (const k of ["PD_AI_MODEL", "PD_AI_PRICE_IN_MICRO_PER_MTOK", "PD_AI_PRICE_OUT_MICRO_PER_MTOK", "OPENAI_API_KEY"]) {
+    const env = { ...full }; delete env[k];
+    const c = loadAiConfig(env);
+    assert.equal(c.enabled, false, k);
+    assert.ok(c.configProblems.length > 0, k);
+  }
+  assert.equal(loadAiConfig({ ...full, PD_AI_PRICE_IN_MICRO_PER_MTOK: "abc" }).enabled, false);
+  assert.equal(loadAiConfig({ ...full, PD_AI_PRICE_OUT_MICRO_PER_MTOK: "0" }).enabled, false);
+  assert.equal(loadAiConfig({ ...full, PD_AI_REASONING_EFFORT: "turbo" }).enabled, false);
+  assert.equal(loadAiConfig({ ...full, PD_AI_ENABLED: "false" }).enabled, false);
+});
+
+test("ragionamento: inviato al provider solo se configurato", async () => {
+  const { body, fields } = setup();
+  const seen = [];
+  const provider = createSimulatedProvider((req) => { seen.push(req.reasoningEffort); return polished(fields); });
+  await runPolish({ spec: AI_SPEC, body, config: on, provider, budget: budget([]) });
+  await runPolish({ spec: AI_SPEC, body, config: { ...on, reasoningEffort: "low" }, provider, budget: budget([]) });
+  assert.deepEqual(seen, [undefined, "low"]);
+});
+
+test("errore 4xx del provider: nessun costo, chiamata rilasciata; timeout: stima mantenuta", async () => {
+  const { body } = setup();
+  const log = [];
+  await runPolish({ spec: AI_SPEC, body, config: on, provider: createSimulatedProvider(() => { throw new Error("openai_http_400"); }), budget: budget(log) });
+  assert.deepEqual(log[1], ["settle", 0, "failed"]);
+  const log2 = [];
+  await runPolish({ spec: AI_SPEC, body, config: on, provider: createSimulatedProvider(() => { throw new Error("openai_http_503"); }), budget: budget(log2) });
+  assert.deepEqual(log2[1], ["settle", log2[0][1], "fallback_charged"]);
+});
+
+test("fallback qualita: il costo reale resta, i crediti tornano al cliente", async () => {
+  const { body, fields } = setup();
+  const log = [];
+  const r = await runPolish({ spec: AI_SPEC, body, config: on, provider: createSimulatedProvider(() => JSON.stringify({ fields: Object.fromEntries(Object.keys(fields).map((k) => [k, "x"])) })), budget: budget(log) });
+  assert.equal(r.source, "local-fallback");
+  assert.equal(log[1][2], "fallback_charged");
+  assert.ok(log[1][1] > 0 && log[1][1] <= log[0][1]);
 });

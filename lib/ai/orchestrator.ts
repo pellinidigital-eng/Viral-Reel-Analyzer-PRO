@@ -1,6 +1,9 @@
 import { costMicro, estimateMaxCostMicro } from "./cost.ts";
 import type { AiConfig, AiProvider, Budget, HybridResult } from "./types.ts";
 
+/** Errore HTTP del provider prima di qualsiasi elaborazione: non genera costo. */
+const isUnbilledError = (error: unknown) => error instanceof Error && /^openai_http_(4\d\d)$/u.test(error.message) && error.message !== "openai_http_408" && error.message !== "openai_http_429" ? true : false;
+
 export type HybridOptions<T> = {
   config: AiConfig;
   provider: AiProvider | null;
@@ -39,21 +42,29 @@ export async function runHybrid<T>(o: HybridOptions<T>): Promise<HybridResult<T>
   let usage;
   try {
     const timeout = AbortSignal.timeout(o.config.timeoutMs);
-    const out = await o.provider.complete({ system: o.system, user: o.user, maxOutputTokens: o.config.maxOutputTokens, model: o.config.model }, timeout);
+    const out = await o.provider.complete({ system: o.system, user: o.user, maxOutputTokens: o.config.maxOutputTokens, model: o.config.model, reasoningEffort: o.config.reasoningEffort || undefined }, timeout);
     text = out.text;
     usage = out.usage;
-  } catch {
-    await o.budget.settle(estMicro, 0, false).catch(() => undefined);
+  } catch (error) {
+    // Rifiuto immediato del provider: nessun costo. Timeout, rete o errore 5xx: il costo e incerto, si tiene la stima (prudenza) ma i crediti tornano al cliente.
+    if (isUnbilledError(error)) await o.budget.settle(0, "failed").catch(() => undefined);
+    else await o.budget.settle(estMicro, "fallback_charged").catch(() => undefined);
     return fallback(o.local, "provider_error");
   }
 
   const actual = Math.min(costMicro(usage, o.config), estMicro * 4);
-  await o.budget.settle(estMicro, actual, true).catch(() => undefined);
   const meta = { costMicro: actual, usage, model: o.config.model };
 
   const candidate = o.parse(o.extract(text));
-  if (!candidate) return fallback(o.local, "invalid_output", meta);
+  if (!candidate) {
+    await o.budget.settle(actual, "fallback_charged").catch(() => undefined);
+    return fallback(o.local, "invalid_output", meta);
+  }
   const problems = o.check(candidate, o.local);
-  if (problems.length > 0) return fallback(o.local, "quality_check_failed", { ...meta, problems });
+  if (problems.length > 0) {
+    await o.budget.settle(actual, "fallback_charged").catch(() => undefined);
+    return fallback(o.local, "quality_check_failed", { ...meta, problems });
+  }
+  await o.budget.settle(actual, "ai").catch(() => undefined);
   return { source: "ai", result: o.merge(o.local, candidate), ...meta };
 }

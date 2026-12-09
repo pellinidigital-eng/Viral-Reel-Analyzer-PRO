@@ -63,3 +63,9 @@ select {
 .premium-scrollbar {
   scrollbar-color: rgba(125, 211, 252, 0.5) rgba(255, 255, 255, 0.08);
 }
+
+/* Segnaposto lunghi: mai troncati a meta parola su telefono. */
+input,
+textarea {
+  text-overflow: ellipsis;
+}
