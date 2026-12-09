@@ -370,3 +370,116 @@ export async function verifySessionCookie(cookieValue: string): Promise<AccessCh
     }
   };
 }
+
+// ---- Kit AI ibrido: sessione e budget (lato server) ----
+
+export type AllowanceResult =
+  | { state: "ok" }
+  | { state: "limited"; retryAfter: number }
+  | { state: "denied" }
+  | { state: "unavailable" };
+
+async function grantFromCookie(cookieValue: string) {
+  const config = getAccessConfig();
+  if (!config) return { state: "unavailable" } as const;
+
+  const parts = readJwtParts(cookieValue);
+  if (!parts || !validateHeader(parts.header, config.keyId)) return { state: "denied" } as const;
+  if (!(await verifySignature(parts.signingInput, parts.signature, config.secret))) return { state: "denied" } as const;
+
+  const payload = decodeJsonPart<SessionPayload>(parts.encodedPayload);
+  const now = Math.floor(Date.now() / 1000);
+  if (!payload || payload.tool_id !== config.toolId || typeof payload.exp !== "number" || payload.exp <= now) return { state: "denied" } as const;
+  if (typeof payload.grant !== "string" || !commerceGrantPattern.test(payload.grant)) return { state: "denied" } as const;
+  return { state: "ok", grant: payload.grant, toolId: config.toolId } as const;
+}
+
+async function requestWordPressGrant(payload: Record<string, string | number | boolean>) {
+  try {
+    const origin = commerceOrigin();
+    if (!origin) return { state: "unavailable" } as const;
+    const response = await fetch(new URL("/wp-json/pellinidigital/v1/tool-grant", origin), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(3000)
+    });
+    if (response.status === 403) return { state: "denied" } as const;
+    if (response.status === 429) {
+      const body = (await response.json().catch(() => ({}))) as { reason?: unknown };
+      const reason = typeof body.reason === "string" && /^[a-z_]{1,32}$/u.test(body.reason) ? body.reason : "limited";
+      const retryAfter = Number(response.headers.get("retry-after"));
+      return { state: "rejected", reason, retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(Math.floor(retryAfter), 3600) : 60 } as const;
+    }
+    if (!response.ok) return { state: "unavailable" } as const;
+    return { state: "ok" } as const;
+  } catch {
+    return { state: "unavailable" } as const;
+  }
+}
+
+/** Limite persistente per cliente, tenuto da WordPress (nessun servizio a pagamento). Fail-closed. */
+export async function consumeAllowance(cookieValue: string, bucket: string, limit: number, windowSeconds: number): Promise<AllowanceResult> {
+  const session = await grantFromCookie(cookieValue);
+  if (session.state !== "ok") return session;
+  const result = await requestWordPressGrant({ action: "limit", grant: session.grant, tool: session.toolId, bucket, limit, windowSeconds });
+  if (result.state === "ok") return { state: "ok" };
+  if (result.state === "rejected") return { state: "limited", retryAfter: result.retryAfter };
+  return result;
+}
+
+async function wordPressJson(payload: Record<string, string | number | boolean>) {
+  try {
+    const origin = commerceOrigin();
+    if (!origin) return null;
+    const response = await fetch(new URL("/wp-json/pellinidigital/v1/tool-grant", origin), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(3000)
+    });
+    return response.ok ? ((await response.json()) as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saldo crediti del cliente e costo di una generazione (tenuti da WordPress). null = non disponibile. */
+export async function aiWalletForCookie(cookieValue: string, kind: string) {
+  const session = await grantFromCookie(cookieValue);
+  if (session.state !== "ok") return null;
+  const data = await wordPressJson({ action: "ai_wallet", grant: session.grant, tool: session.toolId, kind });
+  if (!data || !Number.isInteger(data.balance) || !Number.isInteger(data.cost)) return null;
+  return { balance: Number(data.balance), cost: Number(data.cost), buyUrl: typeof data.buyUrl === "string" ? data.buyUrl : "" };
+}
+
+/**
+ * Budget AI e crediti, tenuti da WordPress. Ogni generazione ha un identificativo (rid) che rende idempotenti prenotazione e consuntivo:
+ * un nuovo tentativo non addebita due volte. Fail-closed: se WordPress non risponde la chiamata a pagamento non parte (il motore locale resta disponibile).
+ */
+export async function aiBudgetForCookie(cookieValue: string, kind: string) {
+  const session = await grantFromCookie(cookieValue);
+  if (session.state !== "ok") return session;
+  const base = { grant: session.grant, tool: session.toolId };
+  const rid = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  return {
+    state: "ok",
+    budget: {
+      async reserve(estMicro: number) {
+        const r = await requestWordPressGrant({ action: "ai_reserve", ...base, kind, rid, estMicro });
+        if (r.state === "ok") return { ok: true } as const;
+        return { ok: false, reason: r.state === "rejected" ? r.reason : r.state === "denied" ? "denied" : "wordpress_unavailable" } as const;
+      },
+      async settle(actualMicro: number, outcome: "ai" | "fallback_charged" | "failed") {
+        // Il consuntivo si riprova una volta: WordPress lo tratta in modo idempotente e, in ogni caso, riconcilia le prenotazioni rimaste aperte.
+        const payload = { action: "ai_settle", ...base, rid, actualMicro, outcome } as const;
+        const first = await requestWordPressGrant(payload);
+        if (first.state === "unavailable") await requestWordPressGrant(payload);
+      }
+    }
+  } as const;
+}

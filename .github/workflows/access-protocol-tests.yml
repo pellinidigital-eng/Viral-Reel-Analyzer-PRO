@@ -1,0 +1,25 @@
+name: Access protocol tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ticket monouso, revoca dopo rimborso, fail-closed
+        run: node --experimental-strip-types --test tests/protected-access.test.mjs
+      - name: Qualità dei risultati
+        run: node --experimental-strip-types --test tests/analyzer.test.mjs tests/viral-quality.test.mjs
+      - name: Architettura ibrida AI (provider simulato, nessuna chiamata a pagamento)
+        run: |
+          npm install --no-audit --no-fund --no-package-lock
+          node --test tests/ai-hybrid.test.cjs

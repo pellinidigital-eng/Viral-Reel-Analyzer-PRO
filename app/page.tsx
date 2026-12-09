@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { AiPolishBar, type AiCreditsState, type AiSourceState } from "@/components/AiPolishBar";
+import { aiReasonMessage, fetchAiStatus, polishWithAi } from "@/lib/ai/client";
+import { VIRAL_SELECTORS } from "@/lib/ai/selectors";
 import {
   analyzeContent,
   CONTENT_TYPES,
@@ -190,6 +193,31 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export default function Home() {
   const [input, setInput] = useState<AnalyzerInput>(emptyInput);
   const [result, setResult] = useState<AnalyzerResult | null>(null);
+  const [aiAvailable, setAiAvailable] = useState(false);
+  const [aiCredits, setAiCredits] = useState<AiCreditsState>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiSource, setAiSource] = useState<AiSourceState>({ kind: "local", note: "" });
+
+  useEffect(() => {
+    let alive = true;
+    fetchAiStatus("/api/ai/polish").then((status) => { if (alive) { setAiAvailable(status.enabled); setAiCredits(status.credits); } });
+    return () => { alive = false; };
+  }, []);
+
+  async function handleImprove(analysisInput: AnalyzerInput) {
+    if (!result || aiBusy) return;
+    setAiBusy(true);
+    const brief = Object.fromEntries(Object.entries(analysisInput).filter(([, v]) => typeof v === "string")) as Record<string, string>;
+    const outcome = await polishWithAi("/api/ai/polish", brief, result, VIRAL_SELECTORS, 14);
+    if (outcome.source === "ai") {
+      setResult(outcome.result);
+      setAiSource({ kind: "ai", note: "Script e testi rielaborati con AI a partire dalla diagnosi del motore locale." });
+    } else {
+      setAiSource({ kind: "fallback", note: aiReasonMessage(outcome.reason) });
+    }
+    fetchAiStatus("/api/ai/polish").then((status) => setAiCredits(status.credits));
+    setAiBusy(false);
+  }
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState<CopyKey | null>(null);
   const [manualCopy, setManualCopy] = useState<string | null>(null);
@@ -233,6 +261,7 @@ export default function Home() {
       ];
       const nextHistory = [...history, ...signature].slice(-60);
       setResult(analysis);
+      setAiSource({ kind: "local", note: "" });
       setHistory(nextHistory);
       try {
         window.localStorage.setItem("vra-history", JSON.stringify(nextHistory));
@@ -337,7 +366,7 @@ export default function Home() {
                   className="field min-h-11 rounded-md px-3"
                   value={input.idea}
                   onChange={(event) => updateField("idea", event.target.value)}
-                  placeholder="Es. perché i contenuti fanno views ma non vendono"
+                  placeholder="Es. views ma poche vendite"
                 />
               </label>
               <label className="grid gap-2 text-sm text-slate-300">
@@ -480,6 +509,7 @@ export default function Home() {
 
             {!loading && result && (
               <div className="grid gap-5 animate-rise">
+                <AiPolishBar available={aiAvailable} credits={aiCredits} busy={aiBusy} dark onImprove={() => handleImprove(input)} source={aiSource} />
                 {manualCopy !== null && (
                   <div className="rounded-lg border border-white/10 bg-white/[0.06] p-4">
                     <label htmlFor="manual-copy" className="block text-sm font-semibold text-slate-100">

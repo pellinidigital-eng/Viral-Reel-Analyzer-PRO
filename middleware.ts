@@ -6,6 +6,12 @@ const PUBLIC_PATHS = new Set(["/access", "/access-denied", "/demo"]);
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // Anteprima interna: nei deployment Preview dei branch "claude/*" il tool è apribile senza acquisto,
+  // così si può provare da telefono. Inerte in produzione (VERCEL_ENV !== "preview"); le Preview restano dietro Vercel Authentication.
+  if (process.env.VERCEL_ENV === "preview" && process.env.VERCEL_GIT_COMMIT_REF?.startsWith("claude/")) {
+    return NextResponse.next();
+  }
+
   if (PUBLIC_PATHS.has(pathname)) {
     return NextResponse.next();
   }

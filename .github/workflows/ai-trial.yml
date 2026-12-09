@@ -1,0 +1,50 @@
+name: Collaudo AI privato (a pagamento, solo manuale)
+
+# Esegue 5 brief con il provider reale sotto un tetto di spesa applicativo. Non tocca WordPress, clienti o produzione.
+# Serve il segreto di repository OPENAI_API_KEY_TRIAL: una chiave di un progetto OpenAI SEPARATO dalla produzione, con limite di spesa.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Scrivi "yes" per autorizzare le chiamate a pagamento'
+        required: true
+      model:
+        description: 'Modello (copiato dal tuo account OpenAI)'
+        required: true
+      price_in_micro_per_mtok:
+        description: 'Prezzo input in micro-euro per milione di token'
+        required: true
+      price_out_micro_per_mtok:
+        description: 'Prezzo output in micro-euro per milione di token'
+        required: true
+      cap_micro:
+        description: 'Tetto per questo strumento in micro-euro (predefinito 100000 = 0,10 EUR)'
+        required: false
+        default: '100000'
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    environment: ai-trial
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund --no-package-lock
+      - name: Collaudo
+        env:
+          PD_TRIAL_CONFIRM: ${{ inputs.confirm }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY_TRIAL }}
+          PD_AI_MODEL: ${{ inputs.model }}
+          PD_AI_PRICE_IN_MICRO_PER_MTOK: ${{ inputs.price_in_micro_per_mtok }}
+          PD_AI_PRICE_OUT_MICRO_PER_MTOK: ${{ inputs.price_out_micro_per_mtok }}
+          PD_TRIAL_CAP_MICRO: ${{ inputs.cap_micro }}
+        run: node scripts/ai-trial.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collaudo-ai
+          path: trial-output/
