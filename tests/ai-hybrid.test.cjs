@@ -168,3 +168,22 @@ test("fallback qualita: il costo reale resta, i crediti tornano al cliente", asy
   assert.equal(log[1][2], "fallback_charged");
   assert.ok(log[1][1] > 0 && log[1][1] <= log[0][1]);
 });
+
+test("collaudo privato: il tetto applicativo ferma le chiamate prima che partano, una alla volta", async () => {
+  const { runTrial, createTrialBudget } = lib("ai/trial.ts");
+  const { body, fields } = setup();
+  let calls = 0;
+  const provider = createSimulatedProvider(() => { calls += 1; return polished(fields); }, { inputTokens: 3000, outputTokens: 2500 });
+  const mk = (name) => ({ name, local: () => "", render: () => "", run: (b, p) => runPolish({ spec: AI_SPEC, body, config: on, provider: p, budget: b }) });
+  let est = 0;
+  await runPolish({ spec: AI_SPEC, body, config: on, provider, budget: { async reserve(e) { est = e; return { ok: false, reason: "probe" }; }, async settle() {} } });
+  calls = 0;
+  const none = await runTrial({ cases: [mk("a"), mk("b")], provider, capMicro: est - 1, config: on });
+  assert.equal(calls, 0); assert.equal(none.providerCalls, 0); assert.equal(none.stoppedByCap, 2); assert.equal(none.spentMicro, 0);
+  const one = await runTrial({ cases: [mk("a"), mk("b"), mk("c")], provider, capMicro: est + 1, config: on });
+  assert.equal(calls, 1); assert.ok(one.spentMicro > 0 && one.spentMicro <= est + 1); assert.ok(one.stoppedByCap >= 1);
+  const { budget } = createTrialBudget(est * 3, 5);
+  assert.equal((await budget.reserve(est)).ok, true);
+  assert.deepEqual(await budget.reserve(est), { ok: false, reason: "trial_busy" });
+  await assert.rejects(() => runTrial({ cases: [mk("a")], provider, capMicro: 1000, config: loadAiConfig({}) }), /Configurazione incompleta/);
+});
