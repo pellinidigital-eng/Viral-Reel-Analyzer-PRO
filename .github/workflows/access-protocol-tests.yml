@@ -1,0 +1,19 @@
+name: Access protocol tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  access:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Ticket monouso, revoca dopo rimborso, fail-closed
+        run: node --experimental-strip-types --test tests/protected-access.test.mjs
