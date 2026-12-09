@@ -17,3 +17,5 @@ jobs:
           node-version: '22'
       - name: Ticket monouso, revoca dopo rimborso, fail-closed
         run: node --experimental-strip-types --test tests/protected-access.test.mjs
+      - name: Qualità dei risultati
+        run: node --experimental-strip-types --test tests/analyzer.test.mjs tests/viral-quality.test.mjs

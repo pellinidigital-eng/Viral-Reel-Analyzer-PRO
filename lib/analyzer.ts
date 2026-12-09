@@ -1,3 +1,4 @@
+import { buildCaption as rwCaption, buildCtas, buildHooks, buildImprovedScript as rwScript, diagnose } from "./viralRewrite.ts";
 export const CONTENT_TYPES = [
   "Educativo",
   "Storytelling",
@@ -440,11 +441,12 @@ export function analyzeContent(input: AnalyzerInput, previousOutputs: string[] =
   const seed = hash(JSON.stringify(input) + previousOutputs.join("|") + Date.now().toString().slice(-4));
   const scored = scoreSignals(input);
   const risk = riskFromScore(scored.scores.viral);
-  const hooks = hookTemplates(input, seed, previousOutputs);
-  const ctas = seededPick(ctaPool, seed + 31, 3, previousOutputs);
-  const weakPoints = seededPick(weakPointPool, seed + 41, 4, previousOutputs);
-  const friction = seededPick(frictionPool, seed + 61, 4, previousOutputs);
-  const improvements = seededPick(improvementPool, seed + 83, 6, previousOutputs);
+  const hooks = buildHooks(input);
+  const ctas = buildCtas(input.goal);
+  const diag = diagnose(input, { hasCta: !scored.flags.weakCta || scored.signals.some((x) => x.name === "Indicazione CTA nel testo" && x.found), slowHook: scored.flags.slowHook, tooLong: scored.flags.tooLong, tooGeneric: scored.flags.tooGeneric, scores: scored.scores });
+  const weakPoints = diag.weakPoints;
+  const friction = diag.friction;
+  const improvements = diag.improvements;
   const checklist = seededPick(checklistPool, seed + 101, 7, previousOutputs);
   const diagnosis = seededPick(diagnosisPool, seed + scored.scores.viral, 1, previousOutputs)[0];
   const retentionWindow =
@@ -476,10 +478,10 @@ export function analyzeContent(input: AnalyzerInput, previousOutputs: string[] =
     friction,
     flags: scored.flags,
     improvements,
-    improvedScript: buildImprovedScript(input, hooks, ctas),
+    improvedScript: rwScript(input, hooks, ctas, scored.signals.some((x) => x.name === "Indicazione CTA nel testo" && x.found)),
     hooks,
     ctas,
-    optimizedCaption: buildCaption(input, hooks, ctas),
+    optimizedCaption: rwCaption(input, hooks, ctas),
     checklist,
     engagementAdvice,
     signals: scored.signals
